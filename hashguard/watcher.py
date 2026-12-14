@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import threading
 import time
 from typing import Iterable
@@ -33,6 +34,21 @@ def friendly_reason(path: str) -> str:
     return "File content changed since baseline."
 
 
+def send_desktop_notification(title: str, message: str) -> None:
+    """Pops up a Linux desktop banner alert."""
+    try:
+        # -u critical makes it stay on screen until dismissed
+        subprocess.run(
+            ["notify-send", "-u", "critical", "-i", "dialog-warning", title, message],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        # Fails silently if user doesn't have a desktop environment (e.g., on a server)
+        pass
+
+
 class _DebouncedHandler(FileSystemEventHandler):
     """Queues file events, coalesces bursts, then hashes + alerts."""
 
@@ -50,9 +66,7 @@ class _DebouncedHandler(FileSystemEventHandler):
         self._pending: dict[str, float] = {}
         self._lock = threading.Lock()
         self._baseline_lock = threading.Lock()
-        self._worker = threading.Thread(
-            target=self._flush_loop, daemon=True
-        )
+        self._worker = threading.Thread(target=self._flush_loop, daemon=True)
         self._worker.start()
 
     # ---- event capture ------------------------------------------------
@@ -99,9 +113,7 @@ class _DebouncedHandler(FileSystemEventHandler):
             try:
                 digest = hash_file(path)
                 st = os.stat(path)
-                record = FileRecord(
-                    path, digest, st.st_size, st.st_mtime
-                )
+                record = FileRecord(path, digest, st.st_size, st.st_mtime)
                 break
             except FileNotFoundError:
                 record = None
@@ -117,10 +129,16 @@ class _DebouncedHandler(FileSystemEventHandler):
             if record is None:
                 if old is not None:
                     log.warning("[ALERT] DELETED  %s — %s", path, reason)
+                    send_desktop_notification(
+                        "🚨 HashGuard: File Deleted", f"{path}\n{reason}"
+                    )
                     del self.baseline[path]
                 return
             if old is None:
                 log.warning("[ALERT] ADDED    %s — %s", path, reason)
+                send_desktop_notification(
+                    "🚨 HashGuard: File Added", f"{path}\n{reason}"
+                )
                 self.baseline[path] = record
             elif old.sha256 != record.sha256:
                 log.warning(
@@ -129,6 +147,9 @@ class _DebouncedHandler(FileSystemEventHandler):
                     old.sha256[:12],
                     record.sha256[:12],
                     reason,
+                )
+                send_desktop_notification(
+                    "🚨 HashGuard: File Modified", f"{path}\n{reason}"
                 )
                 self.baseline[path] = record
 
