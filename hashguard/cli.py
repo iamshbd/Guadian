@@ -12,6 +12,16 @@ from .profiles import DEFAULT_PROFILE, PROFILES, get_profile
 from .watcher import watch as run_watch
 
 DEFAULT_STATE_DIR = "/var/lib/hashguard"
+DEFAULT_MANIFEST = "/var/lib/hashguard/baseline.json"
+DEFAULT_WATCH_PATHS = [
+    "/etc",
+    "/usr/bin",
+    "/usr/sbin",
+    "/root",
+    "/home",
+    "/var/www",
+    "/opt",
+]
 
 
 def _setup_logging(log_file: str | None = None) -> None:
@@ -39,14 +49,38 @@ def _print_report(result: dict[str, list[str]]) -> int:
     return 0 if issues == 0 else 1
 
 
-def _resolve_paths(args) -> list[str]:
-    """Combine explicit PATHS with --profile into one path list."""
+def _resolve_paths(args, default: list[str] | None = None) -> list[str]:
+    """Combine explicit PATHS with --profile into one path list.
+
+    If neither is given, ``default`` is used when supplied; otherwise the
+    command errors out.
+    """
     paths: list[str] = list(args.paths or [])
     if args.profile:
         paths.extend(get_profile(args.profile))
     if not paths:
-        raise SystemExit("error: provide PATHS or --profile")
+        if default is None:
+            raise SystemExit("error: provide PATHS or --profile")
+        paths = list(default)
     return paths
+
+
+def _ensure_default_state_dir() -> None:
+    """Create the default state directory and require write access to it."""
+    try:
+        os.makedirs(DEFAULT_STATE_DIR, exist_ok=True)
+    except PermissionError:
+        raise SystemExit(
+            f"error: cannot create {DEFAULT_STATE_DIR} as this user.\n"
+            "HashGuard keeps its baseline there, so re-run with sudo, e.g.\n"
+            "  sudo hashguard setup"
+        )
+    if not os.access(DEFAULT_STATE_DIR, os.W_OK):
+        raise SystemExit(
+            f"error: need write access to {DEFAULT_STATE_DIR}.\n"
+            "Re-run with sudo, e.g.\n"
+            "  sudo hashguard setup"
+        )
 
 
 def cmd_init(args) -> int:
@@ -54,6 +88,17 @@ def cmd_init(args) -> int:
     records = mf.build_manifest(_resolve_paths(args))
     mf.save_manifest(records, args.output)
     print(f"Baseline written to {args.output} ({len(records)} files).")
+    return 0
+
+
+def cmd_setup(args) -> int:
+    """One-time setup: fingerprint the default system paths into the default baseline."""
+    _setup_logging()
+    _ensure_default_state_dir()
+    records = mf.build_manifest(DEFAULT_WATCH_PATHS)
+    mf.save_manifest(records, DEFAULT_MANIFEST)
+    print(f"Fingerprinted {len(records)} files into {DEFAULT_MANIFEST}.")
+    print("Setup complete. Now run: sudo hashguard")
     return 0
 
 
@@ -66,14 +111,32 @@ def cmd_check(args) -> int:
 
 def cmd_watch(args) -> int:
     _setup_logging(args.log)
-    baseline = mf.load_manifest(args.manifest)
-    current = mf.build_manifest(_resolve_paths(args))
+    manifest = args.manifest or DEFAULT_MANIFEST
+    paths = _resolve_paths(args, DEFAULT_WATCH_PATHS)
+
+    if not os.path.exists(manifest):
+        try:
+            parent = os.path.dirname(manifest)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            print(f"No baseline at {manifest}; creating one for {', '.join(paths)} …")
+            records = mf.build_manifest(paths)
+            mf.save_manifest(records, manifest)
+            print(f"Baseline saved: {manifest} ({len(records)} files)")
+        except PermissionError:
+            raise SystemExit(
+                f"error: cannot create baseline at {manifest} as this user.\n"
+                "Re-run with sudo, e.g.  sudo hashguard"
+            )
+
+    baseline = mf.load_manifest(manifest)
+    current = mf.build_manifest(paths)
     _print_report(mf.diff(baseline, current))
     run_watch(
-        _resolve_paths(args),
+        paths,
         baseline,
         debounce=args.debounce,
-        persist_manifest=args.manifest,
+        persist_manifest=manifest,
     )
     return 0
 
@@ -145,7 +208,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     pw = sub.add_parser("watch", help="Real-time monitoring.")
     pw.add_argument("paths", nargs="*")
-    pw.add_argument("-m", "--manifest", required=True)
+    pw.add_argument(
+        "-m", "--manifest", default=None, help="Baseline manifest (default: /var/lib/hashguard/baseline.json)."
+    )
     pw.add_argument("--log", default=None)
     pw.add_argument("--debounce", type=float, default=0.4)
     _add_profile(pw)
@@ -160,15 +225,23 @@ def build_parser() -> argparse.ArgumentParser:
     pq.add_argument("--debounce", type=float, default=0.4)
     pq.set_defaults(func=cmd_quickstart)
 
+    ps = sub.add_parser(
+        "setup",
+        help="One-time setup: build the default baseline.",
+    )
+    ps.set_defaults(func=cmd_setup)
+
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if not args_list:
+        args_list = ["watch"]
+    args = build_parser().parse_args(args_list)
     return args.func(args)
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
 

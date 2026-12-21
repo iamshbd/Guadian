@@ -17,8 +17,6 @@ from .manifest import save_manifest
 
 log = logging.getLogger(__name__)
 
-NOTIFICATION_TIMEOUT = 15  # seconds a desktop banner stays on screen
-
 
 def friendly_reason(path: str) -> str:
     """Plain-English explanation for why a path matters."""
@@ -37,66 +35,20 @@ def friendly_reason(path: str) -> str:
 
 
 def send_desktop_notification(title: str, message: str) -> None:
-    """Pop up a Linux desktop banner alert that clears itself after 15s."""
+    """Pop up a desktop banner alert that auto-dismisses after 5 seconds."""
     try:
-        # -u critical keeps the banner on screen for the full timeout; -p prints
-        # the notification id so we can close it explicitly afterwards.
-        result = subprocess.run(
+        subprocess.run(
             [
-                "notify-send", "-u", "critical", "-i", "dialog-warning",
-                "-t", str(NOTIFICATION_TIMEOUT * 1000), "-p", title, message,
+                "notify-send", "-u", "normal", "-t", "5000",
+                "-i", "dialog-warning", title, message,
             ],
             check=True,
-            capture_output=True,
-            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
     except (FileNotFoundError, subprocess.CalledProcessError):
         # Fails silently if user doesn't have a desktop environment (e.g., on a server)
         return
-
-    try:
-        notification_id = int(result.stdout.strip().splitlines()[-1])
-    except (IndexError, ValueError):
-        return
-
-    # KDE ignores -t for critical notifications, so close the banner ourselves
-    # once the timeout elapses.
-    timer = threading.Timer(
-        NOTIFICATION_TIMEOUT, _close_notification, args=(notification_id,)
-    )
-    timer.daemon = True
-    timer.start()
-
-
-def _close_notification(notification_id: int) -> None:
-    """Ask the desktop notification daemon to withdraw a banner by id."""
-    attempts = (
-        [
-            "gdbus", "call", "--session",
-            "--dest", "org.freedesktop.Notifications",
-            "--object-path", "/org/freedesktop/Notifications",
-            "--method", "org.freedesktop.Notifications.CloseNotification",
-            str(notification_id),
-        ],
-        [
-            "dbus-send", "--session", "--type=method_call",
-            "--dest=org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications.CloseNotification",
-            f"uint32:{notification_id}",
-        ],
-    )
-    for argv in attempts:
-        try:
-            subprocess.run(
-                argv,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            continue
 
 
 class _DebouncedHandler(FileSystemEventHandler):

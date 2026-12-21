@@ -13,6 +13,30 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
 
+## Zero-Configuration Usage
+
+HashGuard can monitor the whole computer with no flags and no paths.
+
+First time (one-time setup):
+
+```bash
+sudo hashguard setup
+```
+
+This fingerprints `/etc`, `/usr/bin`, `/usr/sbin`, `/root`, `/home`,
+`/var/www` and `/opt` into `/var/lib/hashguard/baseline.json`.
+
+Every time after that:
+
+```bash
+sudo hashguard
+```
+
+Bare `hashguard` is the same as `hashguard watch` with the default paths and
+the default baseline. If the baseline is missing it is created automatically
+on the first run. If `/var/lib/hashguard` is not writable by the current user,
+HashGuard prints a clear `sudo` hint instead of crashing.
+
 ## Quickstart (zero config)
 
 ```bash
