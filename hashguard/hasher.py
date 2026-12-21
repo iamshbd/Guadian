@@ -10,7 +10,7 @@ from typing import Iterable
 
 log = logging.getLogger(__name__)
 
-CHUNK_SIZE = 65536  # 64 KiB
+CHUNK_SIZE = 65536  # 64KiB
 
 
 @dataclass(frozen=True)
