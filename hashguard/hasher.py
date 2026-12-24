@@ -13,6 +13,20 @@ log = logging.getLogger(__name__)
 CHUNK_SIZE = 65536  # 64KiB
 
 
+SKIP_DIRS = {
+    "/proc", "/sys", "/dev", "/run",
+    "/snap", "/var/cache", "/var/log",
+    "/tmp", "/lost+found", "/var/run",
+   
+    "/var/lib/hashguard",
+}
+
+SKIP_NAMES = {
+    ".cache", ".local", ".git", "node_modules",
+    "__pycache__", ".venv", "venv",
+}
+
+
 @dataclass(frozen=True)
 class FileRecord:
     """Immutable fingerprint of a single file."""
@@ -38,14 +52,23 @@ def hash_file(path: str, chunk_size: int = CHUNK_SIZE) -> str:
 
 
 def scan_paths(paths: Iterable[str]) -> dict[str, FileRecord]:
-    """Recursively hash every regular file under the given paths."""
+    """Recursively hash every regular file under the given paths.
+
+    Virtual and high-churn directories (see ``SKIP_DIRS`` / ``SKIP_NAMES``)
+    are pruned before descending, so scanning "/" stays finite and quiet.
+    """
     records: dict[str, FileRecord] = {}
     for root in paths:
         root = normalize(root)
         if os.path.isfile(root):
             _try_add(root, records)
             continue
-        for dirpath, _dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [
+                d for d in dirnames
+                if normalize(os.path.join(dirpath, d)) not in SKIP_DIRS
+                and d not in SKIP_NAMES
+            ]
             for name in filenames:
                 _try_add(os.path.join(dirpath, name), records)
     return records

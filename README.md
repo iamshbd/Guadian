@@ -15,7 +15,7 @@ pip install -e .
 
 ## Zero-Configuration Usage
 
-HashGuard can monitor the whole computer with no flags and no paths.
+HashGuard can monitor the **entire machine** with no flags and no paths.
 
 First time (one-time setup):
 
@@ -23,8 +23,11 @@ First time (one-time setup):
 sudo hashguard setup
 ```
 
-This fingerprints `/etc`, `/usr/bin`, `/usr/sbin`, `/root`, `/home`,
-`/var/www` and `/opt` into `/var/lib/hashguard/baseline.json`.
+This fingerprints the whole filesystem starting from `/`, while automatically
+excluding virtual and high-churn directories (`/proc`, `/sys`, `/dev`, `/run`,
+`/snap`, `/var/cache`, `/var/log`, `/tmp`, `/lost+found`, `~/.cache`, `~/.local`,
+`.git`, `node_modules`, `__pycache__`, `.venv`, `venv`) so the scan finishes
+quickly and does not flood you with noise.
 
 Every time after that:
 
@@ -36,6 +39,9 @@ Bare `hashguard` is the same as `hashguard watch` with the default paths and
 the default baseline. If the baseline is missing it is created automatically
 on the first run. If `/var/lib/hashguard` is not writable by the current user,
 HashGuard prints a clear `sudo` hint instead of crashing.
+
+Any file added, modified, or deleted anywhere else on the machine triggers an
+immediate alert (terminal + desktop popup).
 
 ## Quickstart (zero config)
 
